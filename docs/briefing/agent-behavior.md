@@ -1,5 +1,9 @@
 # Comportamento multiagente — roteamento, tool calling, quadro do turno, aprovação humana, checkpoint
 
+## Continuidade entre provedores
+
+Claude Sonnet 5.5 é o primário; GPT 6.2 Sol é o fallback. Ambos usam o gateway configurado. Sol usa Responses, com `store=false`, histórico completo e correlação entre chamada e resultado da ferramenta. O executor mantém allowlists, isolamento, máscara de PII e aprovação humana. 404 pula direto para o fallback; rede/429/5xx têm retry; 400/401/403 falham fechado. Resposta incompleta não libera tools. A configuração ativa é alterada por `backend/scripts/configure_model_fallback.py`, com dry-run padrão e `--apply` protegido pela guarda de banco.
+
 ## Orquestração: StateGraph do LangGraph (desde 2026-09-29; núcleo agêntico desde 2026-11-12)
 
 O turno roda como `StateGraph` do LangGraph em `backend/app/orchestration_graph.py`

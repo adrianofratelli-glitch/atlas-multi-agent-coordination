@@ -1,5 +1,9 @@
 # Arquitetura — atlas-multi-agent-coordination
 
+## Continuidade entre provedores
+
+Claude Sonnet 5.5 é o primário; GPT 6.2 Sol é o fallback. Ambos usam o gateway configurado. Sol usa Responses, com `store=false`, histórico completo e correlação entre chamada e resultado da ferramenta. O executor mantém allowlists, isolamento, máscara de PII e aprovação humana. 404 pula direto para o fallback; rede/429/5xx têm retry; 400/401/403 falham fechado. Resposta incompleta não libera tools. A configuração ativa é alterada por `backend/scripts/configure_model_fallback.py`, com dry-run padrão e `--apply` protegido pela guarda de banco.
+
 > Para "onde está a query X" veja `queries.md`. Para "como o roteamento, o tool calling, o quadro do turno, a aprovação humana e o checkpoint funcionam" veja `agent-behavior.md`. Para telas veja `ui-flows.md`. Este arquivo é a visão geral e o "porquê" das decisões estruturais.
 
 ## O que é

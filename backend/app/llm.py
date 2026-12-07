@@ -7,6 +7,9 @@ import anthropic
 from . import chaos, observability
 from .budget import TurnBudget, estimate_tokens
 from .config import Settings
+from .openai_protocol import (
+    anthropic_message, endpoint_for_model, normalize_response, request_body, uses_responses,
+)
 
 
 # Circuit breaker leve, por processo, compartilhado entre TODAS as chamadas (mesmo turno e
@@ -94,36 +97,46 @@ class LLMGateway:
             True if settings.grove_api_key and settings.grove_chat_completions_url
             and not settings.demo_mode else None)
 
+    def _protocol(self, model):
+        if uses_responses(model):
+            return "responses"
+        if model.startswith("gpt-") or model in self.settings.grove_openai_models:
+            return "openai"
+        return "anthropic"
+
+    @property
+    def tool_client_available(self):
+        return bool(self.anthropic_client or (self.client and not self.settings.demo_mode))
+
+    async def _openai_request(self, model, params):
+        import httpx
+        if not self.settings.grove_api_key or not self.settings.grove_chat_completions_url:
+            raise RuntimeError("Grove OpenAI route is not configured")
+        url = endpoint_for_model(self.settings.grove_chat_completions_url, model)
+        async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=False) as client:
+            response = await client.post(
+                url, headers={"Authorization": f"Bearer {self.settings.grove_api_key}",
+                              "x-api-key": self.settings.grove_api_key},
+                json=request_body(model, params))
+            response.raise_for_status()
+            body = normalize_response(response.json())
+        usage = body.get("usage") or {}
+        cached = int((usage.get("prompt_tokens_details") or {}).get("cached_tokens", 0))
+        known = "prompt_tokens" in usage and "completion_tokens" in usage
+        counts = {"input_tokens": max(0, int(usage.get("prompt_tokens", 0)) - cached),
+                  "output_tokens": int(usage.get("completion_tokens", 0)),
+                  "cache_read_tokens": cached, "cache_write_tokens": 0}
+        return anthropic_message({**body, "model": model}), counts, known
+
     async def _request(self, model, system_static, dynamic_context, message, max_tokens, temperature=None):
         # Antes do primeiro token: é aqui que 429/5xx e timeout do provedor batem de verdade.
         await chaos.hook("llm", name=model, phase="before_first_token")
-        if model in self.settings.grove_openai_models:
-            import httpx
-            if not self.settings.grove_api_key:
-                raise RuntimeError("GROVE_API_KEY ausente")
-            async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=False) as client:
-                response = await client.post(
-                    self.settings.grove_chat_completions_url,
-                    # Mesmo contrato da rota Anthropic: o gateway valida a chave real em
-                    # x-api-key primeiro; o Bearer sozinho depende de tolerância do gateway.
-                    headers={"Authorization": f"Bearer {self.settings.grove_api_key}",
-                             "x-api-key": self.settings.grove_api_key},
-                    json={"model": model, "max_completion_tokens": max_tokens,
-                          "messages": [{"role": "system", "content": system_static + "\n\n" + dynamic_context},
-                                       {"role": "user", "content": message}]},
-                )
-                response.raise_for_status()
-                body = response.json()
-            usage = body.get("usage") or {}
-            cached = int((usage.get("prompt_tokens_details") or {}).get("cached_tokens", 0))
-            known = "prompt_tokens" in usage and "completion_tokens" in usage
-            counts = {"input_tokens": max(0, int(usage.get("prompt_tokens", 0)) - cached),
-                      "output_tokens": int(usage.get("completion_tokens", 0)),
-                      "cache_read_tokens": cached, "cache_write_tokens": 0}
-            choice = body["choices"][0]
-            if choice.get("finish_reason") != "stop" or not choice["message"].get("content"):
-                return None, counts, known
-            return choice["message"]["content"], counts, known
+        if self._protocol(model) != "anthropic":
+            response, counts, known = await self._openai_request(model, {
+                "system": system_static + "\n\n" + dynamic_context, "max_tokens": max_tokens,
+                "messages": [{"role": "user", "content": message}]})
+            text = "".join(b.text for b in response.content if b.type == "text")
+            return text if response.stop_reason == "end_turn" and text else None, counts, known
         if not self.anthropic_client:
             raise RuntimeError("Anthropic route is not configured")
         params = dict(
@@ -174,10 +187,10 @@ class LLMGateway:
         """Uma rodada de tool use (Anthropic Messages API). Devolve a `Message` do provedor ou None.
 
         Mesma política de `complete` (retry, fallback de modelo, breaker por endpoint, orçamento e
-        contabilidade por tentativa). Só a rota Anthropic tem tool use aqui: modelo da rota
-        OpenAI-compatible devolve None e o agente cai no caminho determinístico. O gateway Grove
+        contabilidade por tentativa). Anthropic, Chat Completions e Responses devolvem o mesmo contrato de
+        ferramenta; o executor mantém as políticas no servidor. O gateway Grove
         recusa `tool_choice` "any"/"tool" — por isso o padrão `auto` (não enviado)."""
-        if not self.anthropic_client:
+        if not self.client:
             return None
         system_static = agent["persona"] + (f"\n\n{static_context}" if static_context else "")
         estimated = estimate_tokens(system_static + dynamic_context + json.dumps(messages, default=str)
@@ -190,6 +203,12 @@ class LLMGateway:
                 system=[{"type": "text", "text": system_static, "cache_control": {"type": "ephemeral"}},
                         *([{"type": "text", "text": dynamic_context}] if dynamic_context.strip() else [])],
             )
+            if self._protocol(model) != "anthropic":
+                response, counts, known = await self._openai_request(model, params)
+                usable = response.stop_reason in ("end_turn", "tool_use") and bool(response.content)
+                return (response if usable else None), counts, known
+            if not self.anthropic_client:
+                raise RuntimeError("Anthropic route is not configured")
             if agent.get("temperature") is not None:
                 params["temperature"] = agent["temperature"]
             try:
@@ -207,7 +226,7 @@ class LLMGateway:
             usable = response.stop_reason in ("end_turn", "tool_use") and bool(response.content)
             return (response if usable else None), counts, True
 
-        result = await self._with_policy(agent, budget, estimated, request, openai_ok=False)
+        result = await self._with_policy(agent, budget, estimated, request, openai_ok=True)
         return result[0] if result else None
 
     async def _with_policy(self, agent: dict, budget: TurnBudget, estimated: int, request, *, openai_ok: bool):
@@ -217,11 +236,13 @@ class LLMGateway:
         from .economics import call_cost
         models = list(dict.fromkeys([agent["model"], agent.get("fallback_model") or agent["model"]]))
         for model in models:
-            protocol = "openai" if model in self.settings.grove_openai_models else "anthropic"
-            if protocol == "openai" and not openai_ok:
+            protocol = self._protocol(model)
+            if protocol != "anthropic" and not openai_ok:
                 continue
-            endpoint = self.settings.grove_chat_completions_url if protocol == "openai" else (
+            endpoint = self.settings.grove_chat_completions_url if protocol != "anthropic" else (
                 self.settings.grove_anthropic_base_url or self.settings.anthropic_base_url or "https://api.anthropic.com")
+            if protocol == "responses" and endpoint:
+                endpoint = endpoint_for_model(endpoint, model)
             breaker = _circuits.setdefault(endpoint, _CircuitBreaker())
             if not await breaker.allow():
                 budget.llm_calls.append({"agent": agent["agent_key"], "model": model,
@@ -240,7 +261,7 @@ class LLMGateway:
                 from datetime import datetime, timezone
                 started_at = datetime.now(timezone.utc).isoformat()
                 record = {"agent": agent["agent_key"], "model": model, "protocol": protocol,
-                          "provider": "grove" if protocol == "openai" or self.grove else "anthropic",
+                          "provider": "grove" if protocol != "anthropic" or self.grove else "anthropic",
                           "attempt": attempt + 1, "fallback": model != models[0], "started_at": started_at,
                           "usage_known": False, "status": "error", "estimated_cost_usd": None}
                 record["prices_usd_per_million"] = self.settings.llm_prices.get(model, {})
@@ -277,6 +298,12 @@ class LLMGateway:
                         status = getattr(exc, "status_code", None)
                         if isinstance(exc, httpx.HTTPStatusError):
                             status = exc.response.status_code
+                        if status in (400, 401, 403, 404, 429):
+                            # Rejected before generation: do not spend the fallback's input budget.
+                            budget.reconcile(agent["agent_key"], estimated, 0)
+                            record.update(input_tokens=0, output_tokens=0, cache_read_tokens=0,
+                                          cache_write_tokens=0, usage_known=True,
+                                          estimated_cost_usd=0.0)
                         retry = status == 429 or (status is not None and status >= 500) or isinstance(
                             exc, (anthropic.APIConnectionError, httpx.TransportError))
                         # O breaker mede a SAÚDE do provedor (429/5xx/timeout/conexão). Erro de
@@ -285,11 +312,18 @@ class LLMGateway:
                         # e derrubar os outros sete agentes por 30 s.
                         if retry:
                             await breaker.record_failure()
+                        if status in (400, 401, 403):
+                            return None  # invalid request/auth: no alternate model can repair the credential
                         # Unknown usage remains reserved conservatively for this failed attempt.
                     finally:
                         record["latency_ms"] = round((monotonic() - started) * 1000, 2)
                         budget.llm_calls.append(record)
                 if not retry or attempt == 2:
                     break
+                remaining = min(budget.global_limit - budget.total_used,
+                                budget.per_agent_limits.get(agent["agent_key"], budget.global_limit)
+                                - budget.used_by_agent.get(agent["agent_key"], 0))
+                if model != models[-1] and remaining <= estimated * 2:
+                    break  # retain enough input budget to attempt the alternate provider
                 await asyncio.sleep(.25 * (2 ** attempt))
         return None

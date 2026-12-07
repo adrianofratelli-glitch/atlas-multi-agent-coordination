@@ -6,7 +6,7 @@ regras de roteamento detectaram na mensagem. Ele escolhe tools (`tools.py`), lê
 escreve só a SUA parte. Para passar a vez chama `transfer_to_agent` — o destino é validado pelo
 servidor (registry ativo, sem ciclo, `MAX_HOPS`).
 
-Sem LLM disponível (DEMO_MODE, chave ausente, breaker aberto, modelo da rota OpenAI) devolve None e o
+Sem LLM disponível (DEMO_MODE, chave ausente ou ambos os provedores indisponíveis) devolve None e o
 grafo usa o runner determinístico do agente — o comportamento anterior, coberto pela suíte offline.
 `AGENT_TOOL_CALLING=0` força esse caminho (flag só desliga).
 """
@@ -100,7 +100,9 @@ async def run_tool_agent(*, store, llm, budget, agent_key: str, agent_doc: dict,
                          extra_hint: str = "", simulate_writes: bool = False, tainted: bool = False,
                          approved_action: dict | None = None, ctx_sink: list | None = None,
                          hold_writes: bool = False, max_rounds: int = MAX_TOOL_ROUNDS) -> AgentResult | None:
-    if not (tool_calling_enabled() and llm is not None and getattr(llm, "anthropic_client", None) and agent_doc):
+    if not (tool_calling_enabled() and llm is not None
+            and (getattr(llm, "tool_client_available", None)
+                 or getattr(llm, "anthropic_client", None)) and agent_doc):
         return None
     specs = tools_module.tools_for(agent_doc, agent_key)
     tool_defs = [spec.as_anthropic() for spec in specs]

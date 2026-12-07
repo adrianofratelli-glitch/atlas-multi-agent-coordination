@@ -1,5 +1,9 @@
 # Mapa do código — atlas-multi-agent-coordination
 
+## Fallback de provedor
+
+`backend/app/openai_protocol.py` converte o histórico de tools para Chat Completions/Responses e normaliza a resposta. O par padrão é Claude Sonnet 5.5 → GPT 6.2 Sol. `backend/scripts/configure_model_fallback.py` altera somente os modelos ativos; sem `--apply`, apenas mostra o plano. `backend/tests/test_live_provider_fallback.py` valida turnos reais em `*_test`, com falhas injetadas apenas no cliente Claude.
+
 > Também conhecida como: **Multi-Agent** (pasta antiga `multiagente-atendimento`). Portas: frontend 5191 / backend 8031.
 > Em uma frase: um atendimento ao cliente com 8 agentes (1 orquestrador + 7 especialistas) em que o MongoDB Atlas é também o plano de coordenação: registro de agentes, regras de roteamento, handoffs, memória, cache, decisões e checkpoints do turno são documentos.
 

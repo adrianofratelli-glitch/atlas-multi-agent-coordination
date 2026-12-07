@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Claude Sonnet 5.5 primary and GPT 6.2 Sol fallback through Responses, including tool calling and the existing history. Missing models switch immediately; credentials fail closed and incomplete output cannot execute tools. Model configuration has a dry-run/apply script that preserves demo data. Live provider-failure tests use isolated databases.
+
 Agentic core (ADR-011 to ADR-013).
 
 - Real tool calling: typed tools per specialist (`app/tools.py`), filtered live by `allowed_tools` in `agent_registry` (the seed now uses the real tool names; legacy names are mapped); tool-calling loop in `app/agent_loop.py` with `transfer_to_agent` validated by the server (active in the registry, no cycle, 5-hop ceiling). Every write tool passes three server gates: web-search taint, an explicit request in the customer's own message (questions do not count; a status change only on the order the customer cited), and the approval policy; arguments outside the tool schema are dropped. A hop that fails after a committed write still reports the write. Without a model (`DEMO_MODE`, CI, open breaker, `AGENT_TOOL_CALLING=0`) the deterministic runners answer as before.

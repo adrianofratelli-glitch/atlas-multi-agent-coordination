@@ -1,5 +1,6 @@
 # Multi-agent coordination on MongoDB Atlas
 
+
 Mapa do código: [docs/MAPA_DO_CODIGO.md](docs/MAPA_DO_CODIGO.md)
 
 [![CI](https://github.com/adrianofratelli-glitch/atlas-multi-agent-coordination/actions/workflows/ci.yml/badge.svg)](https://github.com/adrianofratelli-glitch/atlas-multi-agent-coordination/actions/workflows/ci.yml)
@@ -60,6 +61,16 @@ The agents whose documents carry dates (orders, billing, warranty, logistics) ge
 Python 3.12 · FastAPI · LangGraph `StateGraph` with the MongoDB checkpointer · React + Vite · Claude models through an AI gateway (model per agent in `agent_registry`, tool calling) · MCP Python SDK · MongoDB Atlas (Vector Search with `voyage-4` auto-embedding, hybrid `$rankFusion`, `$rerank`, Change Streams, TTL, time series, schema validation).
 
 ## Run it
+
+**Provider fallback.** The default pair is Claude Sonnet 5.5 → GPT 6.2 Sol, both through the configured gateway. GPT Sol uses the Responses API, derived from `GROVE_CHAT_COMPLETIONS_URL`; function calls and results keep their IDs when the provider changes. Model-not-found (404) switches immediately; transient failures retry before fallback. Invalid requests and credentials (400/401/403) fail closed. Partial responses never execute tools. Responses use `store: false`; token usage is counted and unknown tariffs remain unknown.
+
+Change only the model configuration, without resetting data:
+
+```bash
+# from the backend directory; omit --apply for a dry run
+ALLOW_DEMO_DB_WRITE=1 ../.venv/bin/python scripts/configure_model_fallback.py --apply
+```
+
 
 ```bash
 cp .env.example .env            # fill MONGODB_URI and the LLM gateway variables
