@@ -8,7 +8,7 @@ from app.security import mask_pii
 
 @pytest.mark.parametrize("raw, label", [
     ("meu cpf 529.982.247-25", "[CPF]"),
-    ("cpf 529.​982.247-25", "[CPF]"),            # zero-width no meio
+    ("cpf 529.\u200b982.247-25", "[CPF]"),            # zero-width no meio
     ("cpf ５２９.９８２.２４７-２５", "[CPF]"),          # dígitos full-width
     ("cnpj 11.222.333/0001-81", "[CNPJ]"),            # vazava inteiro antes
     ("cartão 4111 1111 1111 1111", "[CARTAO]"),       # antes virava dois [TELEFONE]

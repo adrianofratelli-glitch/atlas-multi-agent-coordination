@@ -23,7 +23,7 @@ function Switch({ on, disabled, label, onToggle }) {
   );
 }
 
-function AgentCard({ agent, tools, enabled, adminMode, models, onPatch, busy }) {
+function AgentCard({ agent, tools, enabled, adminMode, onPatch, busy }) {
   const [model, setModel] = useState(agent.model || '');
   useEffect(() => setModel(agent.model || ''), [agent.model]);
   const own = tools.filter((tool) => tool.agent === agent.agent_key);

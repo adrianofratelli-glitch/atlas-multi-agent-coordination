@@ -38,7 +38,7 @@ _SENTENCE = re.compile(r"(?<=[.?!;])\s+|\n+")
 _CONNECTOR = re.compile(r"\s+(?:e também|e tambem|além disso|alem disso|depois|em seguida|and also|also|then)\s+",
                         re.IGNORECASE)
 _WORD = re.compile(r"\w+", re.UNICODE)
-_ZERO_WIDTH = re.compile(r"[​-‏‪-‮⁠-⁤﻿]")
+_ZERO_WIDTH = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]")
 
 
 def _local_split(text: str) -> list[str]:

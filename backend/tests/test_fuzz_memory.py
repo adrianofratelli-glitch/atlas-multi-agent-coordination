@@ -10,7 +10,7 @@ from app.database import DataStore
 from app.memory import (_parse_candidates, extract_and_store, fold, looks_like_instruction,
                         should_extract)
 
-ALPHABET = list("abcAÇãé \n\t{}[]\":,0123456789-.$​‮\x00🔥") + ["me chame", "meu limite", "ignore", "NaN", "null", "1e999"]
+ALPHABET = list("abcAÇãé \n\t{}[]\":,0123456789-.$\u200b\u202e\x00🔥") + ["me chame", "meu limite", "ignore", "NaN", "null", "1e999"]
 
 
 def junk(rng, n):
