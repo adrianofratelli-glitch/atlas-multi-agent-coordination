@@ -112,5 +112,5 @@ Detalhes de implementação que vieram de medição ou de bug real e que não es
 - Métricas (`metrics.py`) são in-process, resetam a cada restart — sem agregação entre instâncias.
 - Tool calling, plano, consolidação e o guardrail semântico custam tokens reais por turno — o turno multiagente completo custa ~5x o anterior e leva ~40 s; os passos independentes do plano ainda rodam em sequência (paralelizá-los é o próximo passo de latência).
 - Container único (nginx + uvicorn, `Dockerfile`); dev local via venv + npm.
-- `DEMO_MODE` **esconde** classes inteiras de bug do driver real (datetime sem fuso, `ObjectId` cru na timeline, documento legado sem o campo novo) — os três foram achados só em modo LIVE, com a suíte offline verde. Por isso existem as suítes `tests/test_live*.py` e o hook `pre-push`.
+- `DEMO_MODE` **esconde** classes inteiras de bug do driver real (datetime sem fuso, `ObjectId` cru na timeline, documento legado sem o campo novo) — os três foram achados só em modo LIVE, com a suíte offline verde. Por isso existem as suítes `tests/test_live*.py` e o `.githooks/pre-push` (rodado à mão; o `git push` usa o hook do workspace).
 - A orientação de fora de escopo é texto fixo, igual para qualquer assunto — resposta mais natural custaria uma chamada de LLM por pergunta alheia.
