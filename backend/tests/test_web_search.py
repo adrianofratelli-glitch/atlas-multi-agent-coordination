@@ -357,7 +357,7 @@ async def test_server_appends_sources_when_the_model_forgets_the_url(monkeypatch
     async def no_url(*_args, **_kwargs):
         return "A previsão venceu; as fontes são antigas e não confirmam nada."
 
-    monkeypatch.setattr(agents, "llm_synthesize", no_url)
+    monkeypatch.setattr(agents.nucleo, "llm_synthesize", no_url)
     store = await memory_store(seeded=True)
     result = await run_logistics_agent(store, "a transportadora do meu pedido PED-1003 está com problema?", ANA,
                                        llm=object(), context={"web_cfg": CFG})

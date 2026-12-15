@@ -6,24 +6,24 @@ Claude Sonnet 5.5 é o primário; GPT 6.2 Sol é o fallback. Ambos usam o gatewa
 
 ## Orquestração: StateGraph do LangGraph (desde 2026-09-29; núcleo agêntico desde 2026-11-12)
 
-O turno roda como `StateGraph` do LangGraph em `backend/app/orchestration_graph.py`
-(`OrchestrationService.run_turn` só delega para `orchestration_graph.py::run_turn`). Nós: `ingest`, `guardrail`,
+O turno roda como `StateGraph` do LangGraph em `backend/app/orchestration_graph/`
+(`OrchestrationService.run_turn` só delega para `backend/app/orchestration_graph/execucao.py::run_turn`). Nós: `ingest`, `guardrail`,
 `blocked`, `memory_extract`, `fanout_check`, `fanout`, `decide`, `out_of_scope`, `cache_lookup`, `cache_hit` e,
 no caminho caro (MISS de cache), `chain_prepare` → `agent_hop` → (`advance` → `agent_hop` | `approval` →
-`apply_approved`) → `consolidate` → `finalize` (`orchestration_graph.py::_build_graph`). Arestas condicionais decidem bloqueio,
+`apply_approved`) → `consolidate` → `finalize` (`backend/app/orchestration_graph/execucao.py::_build_graph`). Arestas condicionais decidem bloqueio,
 fan-out, escopo, cache, próximo hop e pausa. **Cada hop de agente é um super-step** com checkpoint no Atlas — é
 isso que habilita a pausa para aprovação humana e a retomada depois de uma queda (ADR-011, ADR-012).
 Dependências: `langgraph>=1,<2` e `langgraph-checkpoint-mongodb>=0.5` (`backend/requirements.txt`).
 A política (guardrails, roteamento, cache, budget, portões de escrita) continua em módulos próprios
 (`router.py`, `cascade.py`, `tools.py`, `hitl.py`); os nós só chamam essas funções.
 
-Verificação: `grep -n "add_node\|add_conditional_edges\|interrupt" backend/app/orchestration_graph.py`.
+Verificação: `grep -n "add_node\|add_conditional_edges\|interrupt" -r backend/app/orchestration_graph/`.
 
 ---
 
 ## Os 8 agentes
 
-Definidos como documentos em `multiagent_brain.agent_registry` (seed em `AGENTS`, `backend/app/seed_data.py`), carregados uma vez no início de cada turno (`orchestration_graph.py::n_ingest`, `registry = {agent["agent_key"]: _no_id(agent) for agent in agents}`). O orçamento global do turno também é dado: `<brain>.model_config.global_turn_tokens` (60000 no seed), com `GLOBAL_TURN_TOKEN_BUDGET` como padrão.
+Definidos como documentos em `multiagent_brain.agent_registry` (seed em `AGENTS`, `backend/app/seed_data.py`), carregados uma vez no início de cada turno (`backend/app/orchestration_graph/nos_entrada.py::n_ingest`, `registry = {agent["agent_key"]: _no_id(agent) for agent in agents}`). O orçamento global do turno também é dado: `<brain>.model_config.global_turn_tokens` (60000 no seed), com `GLOBAL_TURN_TOKEN_BUDGET` como padrão.
 
 | agent_key | Papel | Modelo | `allowed_tools` (tools reais, `tools.py::TOOLS`) | Budget (tokens/turno) | Escreve? |
 |---|---|---|---|---|---|
@@ -44,7 +44,7 @@ Definidos como documentos em `multiagent_brain.agent_registry` (seed em `AGENTS`
 
 ## Roteamento (a aresta condicional de entrada)
 
-`backend/app/router.py`, chamado em `orchestration_graph.py::n_ingest` (`cheap_route`) e `orchestration_graph.py::n_decide`.
+`backend/app/router.py`, chamado em `backend/app/orchestration_graph/nos_entrada.py::n_ingest` (`cheap_route`) e `backend/app/orchestration_graph/nos_decisao.py::n_decide`.
 
 1. **`cheap_route`** (determinístico, gratuito) — casa keywords normalizadas (sem acento, minúsculo) contra `routing_rules` (coleção seedada com `keywords`, `target_agent`, `priority`). Empates de prioridade+contagem entre agentes DIFERENTES retornam `None` (não decide sozinho, delega ao orquestrador). Prioridade primeiro, contagem de keyword como desempate — nessa ordem, para que uma intenção específica ("garantia") não perca para uma genérica que casa 2 palavras ("pedido" + "PED-").
 2. Se `cheap_route` não resolve: **`deterministic_orchestrator`** tenta por família de palavra (defeito → suporte, produto/categoria → produto, fatura → cobrança, fallback → pedido, confiança 0.55).
@@ -73,13 +73,13 @@ Fora de escopo emite um evento de timeline `guardrail` com `result.out_of_scope:
 
 ---
 
-**Fan-out paralelo** (`router.py::detect_fanout`): se a mensagem bate keyword de `order_agent` E `billing_agent` ao mesmo tempo (e SÓ esse par — qualquer outro agente no meio aborta o fan-out), os dois rodam em `asyncio.gather` de verdade, não em cadeia (`orchestration.py:150`, `_run_fanout`). O outro paralelismo é o do **plano**: passos de leitura sem dependência pendente rodam juntos no mesmo hop (`orchestration_graph.py::_parallel_companions` e `::_opening_batch`; escrita nunca é paralela). Mudança de status sujeita a política de aprovação (o reembolso, no seed) nunca vai ao fan-out (`orchestration_graph.py::n_fanout_check`): o fan-out não pausa, e a escrita precisa passar pela aprovação humana da cadeia.
+**Fan-out paralelo** (`router.py::detect_fanout`): se a mensagem bate keyword de `order_agent` E `billing_agent` ao mesmo tempo (e SÓ esse par — qualquer outro agente no meio aborta o fan-out), os dois rodam em `asyncio.gather` de verdade, não em cadeia (`orchestration.py:150`, `_run_fanout`). O outro paralelismo é o do **plano**: passos de leitura sem dependência pendente rodam juntos no mesmo hop (`backend/app/orchestration_graph/repasse.py::_parallel_companions` e `::_opening_batch`; escrita nunca é paralela). Mudança de status sujeita a política de aprovação (o reembolso, no seed) nunca vai ao fan-out (`backend/app/orchestration_graph/nos_entrada.py::n_fanout_check`): o fan-out não pausa, e a escrita precisa passar pela aprovação humana da cadeia.
 
 ---
 
 ## A cadeia de agentes: um hop por super-step
 
-`orchestration_graph.py::n_chain_prepare` abre o caminho caro: contexto de longo prazo, histórico recente,
+`backend/app/orchestration_graph/cadeia.py::n_chain_prepare` abre o caminho caro: contexto de longo prazo, histórico recente,
 especialidades detectadas (`router.py::matched_agents` — todas as palavras de `routing_rules` que aparecem na
 mensagem; não decide nada, vira dica), abre o **quadro do turno** (`blackboard.py::open_board`, collection
 `turn_blackboard`) e, em pedido composto (2+ especialidades ou 18+ palavras, `planner.py::should_plan`), pede o
@@ -87,7 +87,7 @@ mensagem; não decide nada, vira dica), abre o **quadro do turno** (`blackboard.
 repetido, no máximo `MAX_HOPS` passos). O primeiro agente continua sendo o da regra determinística; o plano só
 ordena o resto. Sem modelo, sem plano.
 
-`orchestration_graph.py::n_agent_hop` roda UM agente:
+`backend/app/orchestration_graph/salto.py::n_agent_hop` roda UM agente:
 
 1. **Portões antes do agente**: taint de busca web no turno (agente com escrita não roda: a resposta pede uma nova
    mensagem, `reason: "web_taint"`), agente com escrita desativado no meio do turno, `LoopGuard` do supervisor.
@@ -97,7 +97,7 @@ ordena o resto. Sem modelo, sem plano.
    as tools liberadas por `allowed_tools` (`tools.py::tools_for`), mais `transfer_to_agent` com os destinos
    válidos. Até `MAX_TOOL_ROUNDS = 4` rodadas; texto + transferência na mesma rodada encerra o agente.
 3. **Sem modelo** (DEMO_MODE/CI, breaker aberto, `AGENT_TOOL_CALLING=0`, orçamento do agente esgotado na 1ª rodada):
-   `run_tool_agent` devolve `None` e o runner determinístico do agente (`agents.py::RUNNERS`) responde, com o
+   `run_tool_agent` devolve `None` e o runner determinístico do agente (`backend/app/agents/suporte.py::RUNNERS`) responde, com o
    resumo do quadro no prompt. Se o provedor falhou, o runner responde por template, sem nova tentativa.
 4. **Entrada no quadro**: tarefa, modo (`tool_calling`, `deterministic`), ações (tools com efeito; dos argumentos só
    ids/enums, sem texto livre do modelo — `blackboard.py::_safe_args`) e resposta, via `$push` em
@@ -150,14 +150,14 @@ O caminho determinístico respeita a mesma política: `run_order_agent` também 
 
 `n_approval` chama `langgraph.types.interrupt()` e não tem efeito colateral (na retomada ele roda de novo do
 início); o turno para com o estado inteiro no checkpoint e o cliente recebe `awaiting_approval` (review id, tool,
-argumentos, motivo) — `orchestration_graph.py::_paused_output`. A revisão guarda a thread daquele turno
+argumentos, motivo) — `backend/app/orchestration_graph/execucao.py::_paused_output`. A revisão guarda a thread daquele turno
 (`evidence.thread_id`) e o `turn_id` (a idempotência da abertura passa a ser por turno).
 
 `POST /api/admin/reviews/{id}/resolve` grava a decisão e, se `evidence.kind == "hitl_interrupt"`, chama
-`orchestration_graph.py::resume_turn` com a thread gravada e o `review_id`: se a pausa pendente daquela thread não
+`backend/app/orchestration_graph/execucao.py::resume_turn` com a thread gravada e o `review_id`: se a pausa pendente daquela thread não
 é desta revisão, não retoma (aprovar R1 nunca executa a escrita de outra pausa). A retomada é
 `Command(resume={approved, resolved_by, note})`. A escrita aprovada roda no nó seguinte,
-`orchestration_graph.py::n_apply_approved`, uma única vez, pelo mesmo executor da tool (`tools.py::execute`, com
+`backend/app/orchestration_graph/aprovacao.py::n_apply_approved`, uma única vez, pelo mesmo executor da tool (`tools.py::execute`, com
 `approved_action`), e marca `applied_at` na revisão; se esse nó rodar de novo, não escreve outra vez. Se a escrita
 falhar, a resposta diz que o caso segue com o analista e `POST /api/admin/reviews/{id}/continue` repete a
 continuação (`continue_thread`). Recusa não escreve nada. Uma segunda retomada é no-op. Se a aprovação tinha um
@@ -167,7 +167,7 @@ handoff pendente, a cadeia continua. Com a resposta retomada gravada, a rota ins
 ### Queda e retomada (`POST /api/demo/crash-resume`)
 
 `run_turn(crash_before_hop=1, turn_key=…)` levanta `SimulatedCrash` antes do 2º hop; a rota lê o checkpoint
-daquela thread (`next_nodes`, `checkpoint_id`, hops concluídos) e chama `orchestration_graph.py::resume_after_crash`
+daquela thread (`next_nodes`, `checkpoint_id`, hops concluídos) e chama `backend/app/orchestration_graph/execucao.py::resume_after_crash`
 → `continue_thread` (`ainvoke(None)` na mesma thread, sem repassar `crash_before_hop`): os hops já concluídos e
 suas escritas não rodam de novo. A rota devolve quantos handoffs foram gravados e quantos pares se repetiram
 (`duplicated_handoffs`), para a UI conferir que nenhum duplicou.
@@ -183,7 +183,7 @@ suas escritas não rodam de novo. A rota devolve quantos handoffs foram gravados
 
 ## Estado do turno — `TurnState`
 
-O estado é um `TypedDict` (`orchestration_graph.py::TurnState`) passado entre os nós e serializado no checkpoint
+O estado é um `TypedDict` (`backend/app/orchestration_graph/estado.py::TurnState`) passado entre os nós e serializado no checkpoint
 a cada super-step. Chave que um nó devolve e não está declarada no `TypedDict` é descartada em silêncio pelo
 `StateGraph`, por isso todas estão declaradas. Além do roteamento (`decision`, `target`, `route_source`,
 `cascade`…), a cadeia usa:
@@ -222,7 +222,7 @@ estado voltava como `dict` na retomada (achado no HITL contra o Atlas; o `Memory
 
 ## Checkpointer — `MongoDBSaver` nativo do LangGraph
 
-`orchestration_graph.py` compila o grafo com `MongoDBSaver` (`langgraph-checkpoint-mongodb`), `thread_id = <customer_key>:<conversation_id>:<turno>`
+`backend/app/orchestration_graph/` compila o grafo com `MongoDBSaver` (`langgraph-checkpoint-mongodb`), `thread_id = <customer_key>:<conversation_id>:<turno>`
 (`checkpoint_thread_id`; uma thread por TURNO), nas collections `langgraph_checkpoints` e `langgraph_checkpoint_writes`, com **TTL de 24h** (`CHECKPOINT_TTL_SECONDS`, o mesmo de `agent_conversations`). Cada super-step do turno é persistido — inclusive cada hop de agente —, então um
 crash no meio do turno retoma do último nó concluído (validado por `chaos_suite.py crash_resume` contra o Atlas de teste e mostrado na UI por `POST /api/demo/crash-resume`), e um turno pausado no `interrupt()` espera a decisão humana sem conexão aberta. Medido ao vivo no `*_test`: queda antes do 2º hop deixa `next=('agent_hop',)` com 1 hop concluído; a retomada termina o turno com 1 decisão gravada, sem duplicar a escrita do 1º hop.
 
@@ -289,7 +289,7 @@ No modo comparação (A/B, `compare.py`) as escritas são simuladas: nada muda n
 - Mensagem mista: a lista de palavras (`router.out_of_scope_sentences`) só propõe as frases alheias; `orchestration_graph._confirmed_out_of_scope` confirma cada uma no classificador por embedding e só `out` decisivo vira o apêndice "isso foge do que eu resolvo" (continuação como "quantos dias faltam?" não é mais anexada). Sem veredito real, vale a lista.
 - Resposta com busca web sem link recebe as fontes anexadas pelo servidor.
 
-No caminho determinístico (sem modelo para tool calling), o LLM (`agents.py::llm_synthesize`) entra só DEPOIS que o dado já foi buscado — redige a frase final sobre o documento já retornado. Nos dois caminhos ownership e filtros nunca dependem do raciocínio do modelo: no tool calling ele escolhe a tool e um id, e o servidor monta o filtro.
+No caminho determinístico (sem modelo para tool calling), o LLM (`backend/app/agents/nucleo.py::llm_synthesize`) entra só DEPOIS que o dado já foi buscado — redige a frase final sobre o documento já retornado. Nos dois caminhos ownership e filtros nunca dependem do raciocínio do modelo: no tool calling ele escolhe a tool e um id, e o servidor monta o filtro.
 
 ---
 

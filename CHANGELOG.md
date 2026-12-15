@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Refactor: `backend/app/orchestration_graph.py` (1,299 lines) and `backend/app/agents.py` (1,046) are now packages: `orchestration_graph/` with eight submodules (estado, nos_entrada, nos_decisao, cadeia, salto, repasse, aprovacao, execucao) and `agents/` with seven (nucleo plus one per specialist; `suporte` holds `RUNNERS`). Each is under 300 lines. Same rule as the other PoVs: each name lives in one submodule and the others read it as `module.NAME`; reading `orchestration_graph.X` still works, assigning raises and names the submodule to patch. Checkpoint types stay where the serializer allowlist binds them (`app.router`, `app.cascade`, `app.budget`, `app.models`); relative imports moved one level down.
+
 - Claude Sonnet 5.5 primary and GPT 6.2 Sol fallback through Responses, including tool calling and the existing history. Missing models switch immediately; credentials fail closed and incomplete output cannot execute tools. Model configuration has a dry-run/apply script that preserves demo data. Live provider-failure tests use isolated databases.
 
 Agentic core (ADR-011 to ADR-013).

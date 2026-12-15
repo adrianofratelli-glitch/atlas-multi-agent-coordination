@@ -28,7 +28,7 @@ A PoV irmã (`singleagent`) já tinha resolvido isso; o padrão foi portado e me
 | `looks_like_instruction` | Regra fixa, determinística: fato em formato de comando ("assistente deve…", "ignore…", "disregard…") é descartado **mesmo que o LLM o devolva** |
 | Falha fechada | Sem LLM, saída inválida, erro de rede ou falha de escrita ⇒ nada é gravado e **o turno não cai** |
 
-**Orçamento** — `max_price_brl` é campo estruturado, não frase. O servidor injeta `filter: {price: {$lte: N}}` no `$vectorSearch` do catálogo (`agents.py:build_product_pipeline`). O modelo não consegue ignorar nem substituir o filtro. É limite **duro**: um teto vindo da memória (ou dito na mensagem e igual/mais estrito que ele) nunca é relaxado em silêncio — o agente diz que nada cabe em vez de mostrar item acima.
+**Orçamento** — `max_price_brl` é campo estruturado, não frase. O servidor injeta `filter: {price: {$lte: N}}` no `$vectorSearch` do catálogo (`backend/app/agents/produtos.py::build_product_pipeline`). O modelo não consegue ignorar nem substituir o filtro. É limite **duro**: um teto vindo da memória (ou dito na mensagem e igual/mais estrito que ele) nunca é relaxado em silêncio — o agente diz que nada cabe em vez de mostrar item acima.
 
 **Episódio de longo prazo** — `cascade_store_episode` grava só rótulos do próprio sistema ("Cliente já foi atendido sobre 'recomendacao' pelo agente product_agent"), um documento por `(cliente, intent, agente)`. `cascade_long_term_context` só injeta no prompt documentos com `kind: "episode"`; o legado cru fica de fora.
 

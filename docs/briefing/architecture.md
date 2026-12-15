@@ -12,7 +12,7 @@ PoV de atendimento ao cliente multiagente onde o **MongoDB Atlas é tanto o data
 
 8 agentes reais registrados em `agent_registry`: `orchestrator`, `order_agent`, `product_agent`, `support_agent`, `billing_agent`, `warranty_agent`, `loyalty_agent`, `logistics_agent`.
 
-**Orquestração**: o turno é um `StateGraph` do LangGraph (`backend/app/orchestration_graph.py`, migrado em 2026-09-29) com `MongoDBSaver` como checkpointer (`langgraph_checkpoints`, `thread_id = <customer_key>:<conversation_id>:<turno>` — uma thread por turno —, TTL 24h). Desde 2026-11-12 (ADR-011/012) os especialistas fazem **tool calling real** sobre tools tipadas que o registry libera; em pedido composto o orquestrador faz um **plano**; cada hop é um super-step com checkpoint e uma entrada no **quadro do turno** (`turn_blackboard`); o orquestrador **consolida** uma resposta única; escrita sensível **pausa com `interrupt()`** até a decisão humana. Detalhes em `agent-behavior.md`.
+**Orquestração**: o turno é um `StateGraph` do LangGraph (`backend/app/orchestration_graph/`, migrado em 2026-09-29) com `MongoDBSaver` como checkpointer (`langgraph_checkpoints`, `thread_id = <customer_key>:<conversation_id>:<turno>` — uma thread por turno —, TTL 24h). Desde 2026-11-12 (ADR-011/012) os especialistas fazem **tool calling real** sobre tools tipadas que o registry libera; em pedido composto o orquestrador faz um **plano**; cada hop é um super-step com checkpoint e uma entrada no **quadro do turno** (`turn_blackboard`); o orquestrador **consolida** uma resposta única; escrita sensível **pausa com `interrupt()`** até a decisão humana. Detalhes em `agent-behavior.md`.
 
 ## Stack
 
@@ -30,7 +30,7 @@ PoV de atendimento ao cliente multiagente onde o **MongoDB Atlas é tanto o data
 | Arquivo | Responsabilidade |
 |---|---|
 | `backend/app/main.py` | Rotas FastAPI, auth JWT, middleware, SSE de eventos |
-| `backend/app/orchestration_graph.py` | O turno como `StateGraph`: nós, `run_turn`, `resume_turn` (aprovação humana), `continue_thread` / `resume_after_crash` |
+| `backend/app/orchestration_graph/` | O turno como `StateGraph`: nós, `run_turn`, `resume_turn` (aprovação humana), `continue_thread` / `resume_after_crash` |
 | `backend/app/orchestration.py` | `OrchestrationService` — limites da cadeia (`MAX_HOPS`, revisitas), fan-out, roteamento por LLM, conversa e trace |
 | `backend/app/tools.py` | Tools tipadas dos especialistas, executores com filtro de dono e os três portões de escrita |
 | `backend/app/agent_loop.py` | Loop de tool calling de um especialista (`run_tool_agent`, `transfer_to_agent`) |
@@ -40,7 +40,7 @@ PoV de atendimento ao cliente multiagente onde o **MongoDB Atlas é tanto o data
 | `backend/app/compare.py` / `judge.py` | A/B agente único × time na mesma pergunta / juiz LLM (completude, coerência, grounding) |
 | `backend/app/agent_cards.py` / `backend/mcp_server.py` | Agent cards A2A / servidor MCP somente leitura |
 | `backend/app/router.py` | Roteamento determinístico por keyword (`cheap_route`), detecção de fan-out, orquestrador fallback |
-| `backend/app/agents.py` | Os 7 runners determinísticos (`RUNNERS`, fallback sem modelo) e as operações de negócio que as tools reusam |
+| `backend/app/agents/` | Os 7 runners determinísticos (`RUNNERS`, fallback sem modelo) e as operações de negócio que as tools reusam |
 | `backend/app/graph.py` | `$graphLookup` sobre `orders` — cadeia de reposição/troca |
 | `backend/app/cascade.py` | Cascata de cache semântico (curto prazo → cache global) via `$vectorSearch`/`$unionWith` |
 | `backend/app/memory.py` | Extrator LLM de fatos do cliente + dedup, supersessão e `looks_like_instruction` (`customer_memory`) |
@@ -77,7 +77,7 @@ Diagrama de topologia e sequência mais detalhado (Mermaid) já existe em `../ar
 ## Decisões de arquitetura que valem citar numa call
 
 - **MongoDB como plano de coordenação, não só de dados**: routing rules, registry de agentes, handoffs, cache e decisões são documentos comuns — dá para consultar "por que o agente X decidiu Y" com um `find`, sem instrumentar nada à parte. Ver ADRs em `../adr/`.
-- **O LLM propõe, o servidor dispõe**: no tool calling o modelo escolhe a tool e um id validado/enum fechado; toda leitura no Mongo é construída em Python com filtro de ownership, e toda escrita passa por três portões no servidor (taint web, pedido de ação explícito na mensagem do cliente — pergunta não conta, e status só no pedido que o cliente citou —, política de aprovação humana). No caminho determinístico o LLM só redige a frase final sobre o documento já retornado (`agents.py::llm_synthesize`). A segurança de dados fica fora do raciocínio do modelo.
+- **O LLM propõe, o servidor dispõe**: no tool calling o modelo escolhe a tool e um id validado/enum fechado; toda leitura no Mongo é construída em Python com filtro de ownership, e toda escrita passa por três portões no servidor (taint web, pedido de ação explícito na mensagem do cliente — pergunta não conta, e status só no pedido que o cliente citou —, política de aprovação humana). No caminho determinístico o LLM só redige a frase final sobre o documento já retornado (`backend/app/agents/nucleo.py::llm_synthesize`). A segurança de dados fica fora do raciocínio do modelo.
 - **Quadro do turno em vez de contexto compartilhado**: o próximo agente vê só fatos gerados pelo servidor (tools e escritas efetivadas), nunca o texto de outro modelo — evita prompt injection entre agentes e mesmo assim acaba com a contradição medida em 2026-11-12 ("não encontrei a troca" dois parágrafos antes de a troca ser registrada). O custo é medido e mostrado: no cenário principal ~US$ 0,04 → ~US$ 0,22–0,27 por turno e 4 → 10–14 chamadas ao modelo; no A/B, agente único ~9 s/~US$ 0,06 contra o time ~40 s/~US$ 0,27 (ADR-011).
 - **Pausa é checkpoint**: aprovação humana usa `interrupt()` do LangGraph sobre o checkpoint no Atlas — sem conexão aberta, sobrevive a restart, retoma uma vez (ADR-012).
 - **Roteamento determinístico é a regra, LLM é a exceção**: `cheap_route` (keyword + prioridade seedada) resolve a maioria; o LLM só decide quando não há nenhum sinal de regra, e nunca sobrescreve uma decisão determinística já confiante — sampling variance tornava o roteamento não-reprodutível quando podia.

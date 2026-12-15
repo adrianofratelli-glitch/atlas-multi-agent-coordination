@@ -11,7 +11,7 @@ A maior parte das leituras/escritas simples passa pela abstração `DataStore` (
 ## 1. Aggregation pipelines
 
 ### 1.1 `$graphLookup` — cadeia de reposição de pedido
-**Onde**: `backend/app/graph.py::build_order_chain_pipeline`, chamada em `backend/app/agents.py::order_replacement_chain` (tool `check_warranty` e runner da garantia).
+**Onde**: `backend/app/graph.py::build_order_chain_pipeline`, chamada em `backend/app/agents/cobranca_garantia.py::order_replacement_chain` (tool `check_warranty` e runner da garantia).
 
 **O que faz**: parte de um pedido do cliente autenticado e segue `replacement_order_id → order_id` recursivamente (até `max_depth=6` saltos) para montar a cadeia inteira de trocas/reposições daquele pedido.
 
@@ -77,7 +77,7 @@ A maior parte das leituras/escritas simples passa pela abstração `DataStore` (
 ---
 
 ### 1.3 `$vectorSearch` — memória de longo prazo
-**Onde**: `backend/app/cascade.py::cascade_long_term_context` (chamada em `orchestration_graph.py::n_chain_prepare`).
+**Onde**: `backend/app/cascade.py::cascade_long_term_context` (chamada em `backend/app/orchestration_graph/cadeia.py::n_chain_prepare`).
 
 ```python
 [
@@ -94,7 +94,7 @@ A maior parte das leituras/escritas simples passa pela abstração `DataStore` (
 ---
 
 ### 1.4 `$vectorSearch` — recomendação de produtos
-**Onde**: `backend/app/agents.py::build_product_pipeline` e `search_products_ranked`, usados pela tool `search_catalog` e por `run_product_agent`.
+**Onde**: `backend/app/agents/produtos.py::build_product_pipeline` e `search_products_ranked`, usados pela tool `search_catalog` e por `run_product_agent`.
 
 ```python
 [
@@ -115,13 +115,13 @@ A maior parte das leituras/escritas simples passa pela abstração `DataStore` (
 
 **Por que existe**: relevância semântica sozinha não é um bom ranking de e-commerce — um produto muito relevante mas sem estoque ou mal avaliado não deveria vencer. O peso 0.55/0.30/0.15 (relevância/nota/estoque) é calculado dentro da própria agregação, sem round-trip extra. Filtro de preço/categoria entra como pré-filtro nativo do índice vetorial (`filter`), não pós-processamento em Python.
 
-**Fallback**: `agents.py::_local_rank` — ranking local por interseção de palavras (stem simples pt-BR) usado em `DEMO_MODE`.
+**Fallback**: `backend/app/agents/produtos.py::_local_rank` — ranking local por interseção de palavras (stem simples pt-BR) usado em `DEMO_MODE`.
 
 ---
 
 ### 1.4b Pré-filtro de orçamento no catálogo (o servidor aplica, não o modelo)
 
-`agents.py:build_product_pipeline` — quando o cliente tem `max_price_brl` ativo em `customer_memory`, o teto entra no `filter` do próprio `$vectorSearch` (pré-filtro NATIVO: o grafo ANN só percorre vetores que passam). `price` é campo `filter` em `products_autoembed_v1` — conferido na definição do índice, e há teste que impede o pipeline de filtrar por campo não declarado.
+`backend/app/agents/produtos.py::build_product_pipeline` — quando o cliente tem `max_price_brl` ativo em `customer_memory`, o teto entra no `filter` do próprio `$vectorSearch` (pré-filtro NATIVO: o grafo ANN só percorre vetores que passam). `price` é campo `filter` em `products_autoembed_v1` — conferido na definição do índice, e há teste que impede o pipeline de filtrar por campo não declarado.
 
 ```python
 {"$vectorSearch": {
@@ -169,7 +169,7 @@ Erro, índice ausente ou limiar não medido ⇒ trata como pessoal (falha fechad
 ---
 
 ### 1.6 Busca híbrida de KB — `$rankFusion` (server-side) + fallback RRF em app
-**Onde**: `backend/app/retrieval.py` (pipelines; `search_kb_explained` escolhe a estratégia), chamado por `backend/app/agents.py::search_kb` (tool `search_knowledge_base` e runner do suporte).
+**Onde**: `backend/app/retrieval.py` (pipelines; `search_kb_explained` escolhe a estratégia), chamado por `backend/app/agents/suporte.py::search_kb` (tool `search_knowledge_base` e runner do suporte).
 
 **Caminho preferido — `$rankFusion` (MongoDB 8.0+)**, `retrieval.py::build_kb_rank_fusion_pipeline` (forma básica, sem sinônimos/fuzzy; a forma completa está no fim deste arquivo):
 ```python
@@ -257,7 +257,7 @@ db.hitl_policies.replace_one({"policy_id": ...}, policy, upsert=True)           
 
 Documento: `{policy_id, tool, when: {"status": "reembolsado"} | {"points_gte": 500}, reason, active}` (no seed, `HITL-RESGATE-ALTO` nasce com `active: false`). Lê todas e filtra as ativas na aplicação, para que desligar todas pelo admin desligue de verdade; só collection vazia ou erro de leitura cai nas políticas padrão do código (falha fechada).
 
-**Revisão pausada por `interrupt()`** (`orchestration_graph.py::n_agent_hop` → `reviews.py::open_review`):
+**Revisão pausada por `interrupt()`** (`backend/app/orchestration_graph/salto.py::n_agent_hop` → `reviews.py::open_review`):
 
 ```python
 # idempotência POR TURNO: o mesmo turno não empilha duas revisões pendentes (dois turnos = duas pausas)
@@ -304,17 +304,17 @@ Todas passam por `DataStore` (`database.py`), que injeta `session=` de transaç�
 
 | Padrão | Onde | Por quê |
 |---|---|---|
-| `orders.find_one({"order_id": ..., "owner_customer_key": ...})` | `agents.py::load_order` (tools `get_order`/`request_order_status_change` e `run_order_agent`), repetido em garantia e logística (`load_shipment`) | Ownership sempre no filtro — nunca aceito do payload, sempre reconstruído do JWT (`policies.py:safe_order_read_filter`) |
-| Pedido "mais recente" via `find_many(..., sort=[("order_id", -1)], limit=1)` | `agents.py::load_order` | Só cai nesse fallback quando NÃO havia PED- explícito nem contexto ativo — evita resolver silenciosamente o pedido errado |
-| `order_status change` via `update_one` restrito a um allowlist de status | `policies.py::safe_order_update`, usado em `agents.py::change_order_status` | Nunca um `$set` arbitrário vindo do LLM — só valores aprovados (`troca_solicitada`, `reembolsado`, etc.) |
-| Escrita de negócio + registro de decisão na MESMA transação | `agents.py::change_order_status` (`_write` dentro de `run_in_transaction_with_retry`) | Mudar status sem gravar o "porquê" é o furo que a trilha de auditoria existe para fechar |
-| `redemptions.find_many(..., sort=[("at", -1)])` + janela de 20s | `agents.py::redeem_reward` (dentro da transação) | Idempotência: retry de rede não pode debitar pontos duas vezes — checa resgate idêntico recente antes de escrever |
+| `orders.find_one({"order_id": ..., "owner_customer_key": ...})` | `backend/app/agents/pedidos.py::load_order` (tools `get_order`/`request_order_status_change` e `run_order_agent`), repetido em garantia e logística (`load_shipment`) | Ownership sempre no filtro — nunca aceito do payload, sempre reconstruído do JWT (`policies.py:safe_order_read_filter`) |
+| Pedido "mais recente" via `find_many(..., sort=[("order_id", -1)], limit=1)` | `backend/app/agents/pedidos.py::load_order` | Só cai nesse fallback quando NÃO havia PED- explícito nem contexto ativo — evita resolver silenciosamente o pedido errado |
+| `order_status change` via `update_one` restrito a um allowlist de status | `policies.py::safe_order_update`, usado em `backend/app/agents/pedidos.py::change_order_status` | Nunca um `$set` arbitrário vindo do LLM — só valores aprovados (`troca_solicitada`, `reembolsado`, etc.) |
+| Escrita de negócio + registro de decisão na MESMA transação | `backend/app/agents/pedidos.py::change_order_status` (`_write` dentro de `run_in_transaction_with_retry`) | Mudar status sem gravar o "porquê" é o furo que a trilha de auditoria existe para fechar |
+| `redemptions.find_many(..., sort=[("at", -1)])` + janela de 20s | `backend/app/agents/fidelidade.py::redeem_reward` (dentro da transação) | Idempotência: retry de rede não pode debitar pontos duas vezes — checa resgate idêntico recente antes de escrever |
 | `customer_memory` com supersessão (`active: False` no antigo, novo documento) | `memory.py` (`extract_and_store`) | Nunca sobrescreve um fato — encerra o velho e insere o novo, mantendo histórico completo |
 | `agent_conversations` update via `$push`/`$each`/`$slice: -20` | `orchestration.py::_update_conversation` | Delta atômico no servidor, nunca um `replace_one` do documento inteiro — evita lost update em turnos concorrentes na mesma conversa |
 | `pending_reviews.find_one({"subject_id", "action", "status": "pending"})` (idempotência de abertura) | `reviews.py:55` | Mesmo caso de qualidade não abre duplicado se o cliente insistir na mesma frase |
 | Cota mensal da busca web: `find_one_and_update({"_id": "AAAA-MM", "used": {"$lt": limit}}, {"$inc": {"used": 1}}, upsert=True)` | `database.py:reserve_quota` (usado por `web_search.py`) | Atômico, sem ler-e-depois-incrementar: documento do mês no teto ⇒ o upsert colide com o `_id` (`DuplicateKeyError`) e o provedor nem é chamado |
 | `web_search_cache.find_one({"_id": sha256(consulta normalizada), "expires_at": {"$gt": agora}})` | `web_search.py:_run` | Match exato com TTL de 6 h: repetir a busca não gasta crédito. Cache semântico do resultado web foi medido e descartado (ADR-005) |
-| `tool_registry.find_one({"_id": "web_search"})` uma vez por turno | `orchestration_graph.py:n_ingest` | Liga/desliga por área ao vivo, sem deploy; ausente ou ilegível = ferramenta desligada |
+| `tool_registry.find_one({"_id": "web_search"})` uma vez por turno | `backend/app/orchestration_graph/nos_entrada.py::n_ingest` | Liga/desliga por área ao vivo, sem deploy; ausente ou ilegível = ferramenta desligada |
 | Change Stream em `agent_handoffs` filtrado por `customer_key` no `$match` | `database.py::watch_handoffs` / `handoff_pipeline` | Live feed server-side já isolado por dono, sem `find_one` extra por evento — `customer_key` é denormalizado no handoff exatamente para isso |
 
 ---
@@ -375,7 +375,7 @@ Referenciados por nome nas pipelines acima — não são criados por `create_sta
 | `short_term_autoembed_v1` | Vector Search (Automated Embedding, voyage-4) | `short_term_memory` | `question_text` | `cascade.py` |
 | `cache_autoembed_v1` | Vector Search (Automated Embedding) | `semantic_cache` | `question_text` | `cascade.py` |
 | `long_term_autoembed_v1` | Vector Search (Automated Embedding) | `long_term_memory` | `text` | `cascade.py` |
-| `products_autoembed_v1` | Vector Search (Automated Embedding) | `products_catalog` | `search_text` | `agents.py:search_products` |
+| `products_autoembed_v1` | Vector Search (Automated Embedding) | `products_catalog` | `search_text` | `backend/app/agents/produtos.py::search_products` |
 | `denylist_autoembed_v1` | Vector Search (Automated Embedding) | `guardrail_denylist` | `phrase` | `guardrails.py` |
 | `scope_probes_vs` | Vector Search (Automated Embedding) | `<brain>.scope_probes` | `phrase` | `scope_classifier.py` — rótulos `in`/`out`/`chat`; criado por `seed_scope_probes.py`, fora do `seed.py` |
 | `turn_probes_vs` | Vector Search (Automated Embedding) | `<brain>.turn_probes` | `phrase` | `turn_classifier.py` — criado por `seed_turn_probes.py`, fora do `seed.py` |
