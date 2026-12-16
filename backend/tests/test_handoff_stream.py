@@ -93,8 +93,11 @@ def test_resumes_with_token_after_drop():
 def test_history_lost_becomes_resync_event():
     pytest.importorskip("atlas_retrieval")
     coll = _Coll([_Lost("ChangeStreamHistoryLost"), _Stream([_evt(3)])])
-    items = _collect(coll, 2)
-    assert "_resync" in items[0] and items[1]["to_agent"] == "x"
+    items = _collect(coll, 3)
+    # pov-shared >= 0.3.2: um resync na perda e outro com o stream novo aberto (o que mudou
+    # entre os dois só é coberto pela releitura do segundo)
+    assert "_resync" in items[0] and "_resync" in items[1] and items[2]["to_agent"] == "x"
+    assert items[1]["_resync"].endswith("stream reaberto")
 
 
 def test_out_of_scope_document_is_dropped_defensively():
