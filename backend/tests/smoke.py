@@ -60,9 +60,17 @@ def main() -> None:
         # Todas as variantes em cache é sinal real (cache não expirando/escopo errado), não ruído.
         check(chain is not None and not chain.get("cache_hit"),
               "turno de handoff rodou sem cache (variante inédita encontrada)")
-        check(chain["active_agent"] == "product_agent", "handoff suporte → produtos")
+        # Desde o plano com passos paralelos (ADR-011/012, 2026-11-12) o turno não é mais um handoff
+        # único suporte → produtos: o orquestrador abre o plano no product_agent e o suporte pode
+        # passar adiante (pedido, garantia). O que vale conferir é que produtos entrou e que cada
+        # handoff persistido pertence a esta conversa e aponta para um agente do registry.
         audit = client.get("/api/handoffs", headers=headers, params={"conversation_id": chain["conversation_id"]})
-        check(len(audit.json()) == 1 and audit.json()[0]["to_agent"] == "product_agent", "handoff persistido")
+        audit.raise_for_status()
+        hops = audit.json()
+        agents = {a["agent_key"] for a in client.get("/api/agents", headers=headers).json()}
+        check(any(h["to_agent"] == "product_agent" for h in hops), "handoff para produtos no turno")
+        check(all(h["conversation_id"] == chain["conversation_id"] and h["to_agent"] in agents
+                  for h in hops), "handoffs persistidos nesta conversa e para agentes do registry")
 
         bruno = token(client, "bruno")
         foreign = client.post("/api/chat", headers={"Authorization": f"Bearer {bruno}"}, json={"message": "onde está meu pedido PED-1001?"})
