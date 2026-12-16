@@ -1,3 +1,4 @@
+import { detailText } from './httpErrors.js';
 // O prazo cobre headers e corpo; nenhuma escrita é reenviada automaticamente.
 async function boundedRequest(work, timeoutMs = 30000) {
   const controller = new AbortController()
@@ -29,7 +30,7 @@ async function request(path, options = {}) {
       if (response.ok) throw new Error('Resposta incompleta ou inválida do backend. Tente novamente.')
       return {}
     });
-    if (!response.ok) throw new Error(data.detail || `HTTP ${response.status}`);
+    if (!response.ok) throw new Error(detailText(data.detail) || `HTTP ${response.status}`);
     return data;
   }, timeoutMs ?? (path === '/api/chat' ? 300000 : 30000))
 }
@@ -109,7 +110,7 @@ export const api = {
     if (response.status === 404 || response.status === 405 || !response.body) return api.chat(message, conversationId);
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
-      throw new Error(data.detail || `HTTP ${response.status}`);
+      throw new Error(detailText(data.detail) || `HTTP ${response.status}`);
     }
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
@@ -147,7 +148,7 @@ export const api = {
     if (response.ok) throw new Error('Resposta incompleta ou inválida do backend. Tente novamente.')
     return {}
   });
-      throw new Error(data.detail || `Feed ao vivo indisponível (HTTP ${response.status})`);
+      throw new Error(detailText(data.detail) || `Feed ao vivo indisponível (HTTP ${response.status})`);
     }
     if (!response.body) throw new Error('Feed ao vivo sem corpo de resposta');
     onOpen?.();

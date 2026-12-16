@@ -2,7 +2,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 // Vite env is compile-time input. The test uses the same transport with demo defaults.
-const source = (await readFile(new URL('../src/api.js', import.meta.url), 'utf8')).replaceAll('import.meta.env', '({})')
+// A data: URL has no base, so the relative import of the error helper becomes absolute.
+const source = (await readFile(new URL('../src/api.js', import.meta.url), 'utf8'))
+  .replaceAll('import.meta.env', '({})')
+  .replace("from './httpErrors.js'", `from '${new URL('../src/httpErrors.js', import.meta.url).href}'`)
 globalThis.localStorage = { getItem: () => '', setItem() {} }
 const { api } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'))
 async function deadlineTest(stallBody) {
