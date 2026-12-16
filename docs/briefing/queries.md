@@ -321,7 +321,7 @@ Todas passam por `DataStore` (`database.py`), que injeta `session=` de transaç�
 
 ## 3. Índices MongoDB
 
-Definidos centralizadamente em `backend/app/database.py::create_standard_indexes`, aplicados no boot (`main.py`, `create_indexes=True` no seed). Não roda em `DEMO_MODE`.
+Definidos centralizadamente em `backend/app/database.py::create_standard_indexes`, aplicados no boot (`backend/app/main/nucleo.py::lifespan`, `create_indexes=True` no seed). Não roda em `DEMO_MODE`.
 
 | Collection | Índice | Único? | TTL | Motivação |
 |---|---|---|---|---|

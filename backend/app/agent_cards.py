@@ -42,7 +42,7 @@ SECURITY_SCHEME = "customerJwt"
 TEXT_MODES = ["text/plain"]
 
 ROUTES_DOC = """\
-Routes to add to app/main.py (both public, read-only, no auth, no secrets in the payload):
+Routes served by app/main/demo.py (both public, read-only, no auth, no secrets in the payload):
 
 GET /.well-known/agent-card.json
     -> system_card(<active agent_registry docs>, base_url)

@@ -33,7 +33,14 @@ backend/
   migrate_legacy_memory.py      Migração de memória antiga para o formato atual
   scripts/                      reset_demo.py (reset completo), capabilities.py (checa o cluster, só leitura), chaos_suite.py, crash_resume.py, isolation.py, trace_query.py
   app/
-    main.py                     Todas as rotas /api/*, middlewares, auth, SSE, lifespan
+    main/                       Pacote das rotas /api/* (ler `main.X` resolve no dono; troca no pacote é recusada;
+                                ordem dos imports no __init__ = ordem das rotas)
+      nucleo.py                 settings, limitadores, lifespan, app, CORS, contexto da requisição, handlers de erro
+      conversa.py               token, chat (síncrono e stream), modo degradado, warmup, reset da demo
+      consultas.py              agentes, cenários, conversa, handoffs, decisões, revisões, memória, inspetor, guardrails
+      eventos.py                feed de handoffs (teto de assinantes), eventos, métricas, economia, saúde
+      admin.py                  admin de agentes, revisões HITL, candidatos, eval, coordenação agêntica, A/B
+      demo.py                   crash/resume da demo e cards A2A
     orchestration_graph/        O turno como grafo LangGraph (era orchestration_graph.py; troque no submódulo dono)
       estado.py                 TurnState (contrato do estado), métricas, _no_id
       nos_entrada.py            n_ingest, n_guardrail, n_blocked, n_memory_extract, fan-out
@@ -117,9 +124,9 @@ start.sh                        Sobe backend e frontend
 
 Todas as chamadas HTTP do navegador saem de `frontend/src/api.js` (objeto `api`, linha 37). A identidade (Ana, Bruno, Carla, Diego, `IDENTITIES` em `App.jsx:12`) vira JWT em `POST /api/auth/token`; o `customer_key` só existe no token.
 
-| Tela / botão | Componente | Chamada HTTP | Handler (`main.py`) | Função de negócio | MongoDB |
+| Tela / botão | Componente | Chamada HTTP | Handler (`backend/app/main/`) | Função de negócio | MongoDB |
 |---|---|---|---|---|---|
-| Abrir o app | `App.jsx:108` (useEffect) -> `api.warmup()` + `switchIdentity` (86) | `POST /api/warmup`, `POST /api/auth/token`, `GET /api/health`, `/api/agents`, `/api/graph/topology`, `/api/memory-typed`, `/api/metrics`, `/api/conversations/latest`, `/api/demo-scenarios` | `warmup`, `create_token`, `health`, `agents`, `graph_topology`, `typed_memory`, `get_metrics`, `latest_conversation`, `demo_scenarios` | `warmup.WarmupService.run` (`warmup.py:62`); `security.issue_token` | `customers` find_one (`main.py::create_token`); `agent_registry` (brain) find; `customer_memory`, `long_term_memory`, `hitl_policies`; `agent_conversations`, `agent_traces` |
+| Abrir o app | `App.jsx:108` (useEffect) -> `api.warmup()` + `switchIdentity` (86) | `POST /api/warmup`, `POST /api/auth/token`, `GET /api/health`, `/api/agents`, `/api/graph/topology`, `/api/memory-typed`, `/api/metrics`, `/api/conversations/latest`, `/api/demo-scenarios` | `warmup`, `create_token`, `health`, `agents`, `graph_topology`, `typed_memory`, `get_metrics`, `latest_conversation`, `demo_scenarios` | `warmup.WarmupService.run` (`warmup.py:62`); `security.issue_token` | `customers` find_one (`backend/app/main/conversa.py::create_token`); `agent_registry` (brain) find; `customer_memory`, `long_term_memory`, `hitl_policies`; `agent_conversations`, `agent_traces` |
 | Seletor "identidade" | `App.jsx::switchIdentity` | idem acima | idem | idem | idem |
 | Chat: enviar (Enter / botão) e chips de sugestão | `App.jsx::send` (chips: `ChatPanel.jsx`, `onSuggestion`); depois do turno `App.jsx::afterTurn` lê `GET /api/blackboard/latest`, `/api/memory-typed`, `/api/metrics` | `POST /api/chat/stream` (SSE, `api.js:chatStream`; cai para `POST /api/chat`) | `chat_stream` / `chat` -> `_run_chat` | `backend/app/orchestration_graph/execucao.py::run_turn` (o grafo, ver 2.1) | ver 2.1 |
 | Chat: select "roteiro rápido" (cenários de demo) | `ChatPanel.jsx` (só preenche a caixa de texto com `demo.message`; quem envia é o botão enviar) | nenhuma ao escolher; a lista veio de `GET /api/demo-scenarios` | `demo_scenarios` | lê os cenários semeados de `seed_data.DEMO_SCENARIOS` | `find_many` em `demo_scenarios` |
@@ -212,24 +219,24 @@ Banco de negócio: `multi_agent_poc`; banco de configuração ("brain"): `multia
 
 | O que faz | arquivo::função (linha) | operação | collection |
 |---|---|---|---|
-| Registro de agentes e regras de roteamento | `backend/app/orchestration_graph/nos_entrada.py::n_ingest`, `n_fanout_check`, `n_chain_prepare`, `main.py::agents`, `update_agent` | `find_many`, `update_one` | `agent_registry`, `routing_rules` (brain) |
+| Registro de agentes e regras de roteamento | `backend/app/orchestration_graph/nos_entrada.py::n_ingest`, `n_fanout_check`, `n_chain_prepare`, `backend/app/main/consultas.py::agents`, `backend/app/main/admin.py::update_agent` | `find_many`, `update_one` | `agent_registry`, `routing_rules` (brain) |
 | Política do guardrail | `guardrails.py::_load_denylist_and_policy` (324; 327-329) | `find_many`, `find_one` | `guardrail_denylist`, `guardrail_policies` (brain) |
 | Eventos do guardrail, candidatas, aprendizado | `guardrails.py::log_event` (346), 198-272; `guardrail_learning.py::learn` (172; 194, 203, 220) | `insert_one`, `replace_one` upsert | `guardrail_events`, `guardrail_candidates`, `guardrail_denylist` |
 | Memória de fatos do cliente | `memory.py::extract_and_store` (142; 196, 208, 210), `_active_docs` (137), `active_budget` (223) | `count`, `insert_one`, `update_one` em transação (`run_in_transaction_with_retry`, `database.py`) | `customer_memory` |
 | Memória de curto prazo, cache e episódios | `cascade.py::cascade_store_short_term` (218), `cascade_store_turn` (243), `cascade_store_episode` (199) | `replace_one` (209, 232, 272, 287, 295) | `short_term_memory`, `semantic_cache`, `long_term_memory` |
 | Conversa, trace, handoffs | `orchestration.py::_update_conversation` (206), `_persist_trace` (254), `backend/app/orchestration_graph/repasse.py::_record_handoff` | `update_one`, `insert_one` | `agent_conversations`, `agent_traces`, `agent_handoffs` |
 | Checkpoint do turno | `backend/app/orchestration_graph/execucao.py::get_graph`, `checkpoint_thread_id` (uma thread por turno); pausa/retomada em `resume_turn` e `continue_thread` | `MongoDBSaver` (langgraph), TTL 24h; `aget_state` na demo de queda | `langgraph_checkpoints`, `langgraph_checkpoint_writes` |
-| Quadro do turno | `blackboard.py::open_board`, `append_entry`, `set_status`; leitura `main.py::latest_blackboard` e recurso MCP | `insert_one`, `update_one` com `$push: {entries}` / `$set: {status}`, `find` último por `created_at` | `turn_blackboard` (TTL 24h) |
-| Políticas de aprovação humana | `hitl.py::load_policies`; `main.py::hitl_policies`, `update_hitl_policy`; seed em `seed.py::seed` | `find_many({})` filtrado por `active` na aplicação, `update_one({$set: {active}})`, `replace_one` upsert | `hitl_policies` (brain) |
-| Revisão pausada (interrupt) | `backend/app/orchestration_graph/salto.py::n_agent_hop` -> `reviews.py::open_review` (`evidence.kind = "hitl_interrupt"`); `main.py::resolve_pending_review` -> `backend/app/orchestration_graph/execucao.py::resume_turn`; `n_apply_approved` | `find_one` idempotente (por turno) + `insert_one` em transação; claim `update_one`; `applied_at` | `pending_reviews`, `agent_decisions` |
-| Agent cards A2A, catálogo de tools, topologia | `main.py::a2a_agent_card`, `a2a_single_agent_card`, `tool_catalog`, `graph_topology`; `mcp_server.py::CoordinationMCPServer` (`exposed`) | `find_many`/`find_one` sem `_id` | `agent_registry` (brain) |
+| Quadro do turno | `blackboard.py::open_board`, `append_entry`, `set_status`; leitura `backend/app/main/admin.py::latest_blackboard` e recurso MCP | `insert_one`, `update_one` com `$push: {entries}` / `$set: {status}`, `find` último por `created_at` | `turn_blackboard` (TTL 24h) |
+| Políticas de aprovação humana | `hitl.py::load_policies`; `backend/app/main/admin.py::hitl_policies`, `update_hitl_policy`; seed em `seed.py::seed` | `find_many({})` filtrado por `active` na aplicação, `update_one({$set: {active}})`, `replace_one` upsert | `hitl_policies` (brain) |
+| Revisão pausada (interrupt) | `backend/app/orchestration_graph/salto.py::n_agent_hop` -> `reviews.py::open_review` (`evidence.kind = "hitl_interrupt"`); `backend/app/main/admin.py::resolve_pending_review` -> `backend/app/orchestration_graph/execucao.py::resume_turn`; `n_apply_approved` | `find_one` idempotente (por turno) + `insert_one` em transação; claim `update_one`; `applied_at` | `pending_reviews`, `agent_decisions` |
+| Agent cards A2A, catálogo de tools, topologia | `backend/app/main/demo.py::a2a_agent_card`, `a2a_single_agent_card`, `backend/app/main/admin.py::tool_catalog`, `backend/app/main/admin.py::graph_topology`; `mcp_server.py::CoordinationMCPServer` (`exposed`) | `find_many`/`find_one` sem `_id` | `agent_registry` (brain) |
 | Orçamento global do turno | `backend/app/orchestration_graph/nos_entrada.py::n_ingest` | `find_one({key: "default"})` | `model_config` (brain) |
 | Negócio dos agentes | `backend/app/agents/` (linhas na tabela 2.2), `replacement.py::apply_replacement` (88; update 122) | `find_one`, `find_many`, `update_one`, `insert_one` (dentro de transação quando há escrita) | `orders`, `invoices`, `shipments`, `loyalty_accounts`, `redemptions`, `support_tickets`, `warranty_policies`, `products_catalog` |
 | Decisões e auditoria | `decisions.py::record_decision` (99; 118, 137), `decision_trail` (149) | `insert_one`, `find_many` | `agent_decisions`, `agent_audit_events` |
 | Revisão humana | `reviews.py::open_review` (40; 55, 83), `resolve_review` (111; claim 131, 167, 178), `list_reviews` (102) | `find_one`, `insert_one`, `update_one` (claim atômico) | `pending_reviews`, `agent_handoffs` |
 | Busca web governada | `web_search.py::get_config` (106), `_run` (174; cache 188/190, cota 196, 208), `_audit` (122) | `find_one`, `reserve_quota` (`database.py:369`), `update_one`, `insert_one` | `tool_registry` (brain), `web_search_quota`, `web_search_cache`, `external_calls` |
-| Login e identidade | `main.py::create_token`, `security.py::current_customer` (35), `security.py::decode_customer_key` (mesma checagem no servidor MCP) | `find_one` | `customers` |
-| Telas de leitura | `main.py::latest_conversation`, `memory`, `typed_memory`, `inspector`, `guardrails`, `eval_runs`, `health` | `find_many`, `count` | `agent_conversations`, `agent_traces`, `customer_memory`, `semantic_cache`, `short_term_memory`, `long_term_memory`, `guardrail_*`, `eval_runs`, `agent_registry` |
+| Login e identidade | `backend/app/main/conversa.py::create_token`, `security.py::current_customer` (35), `security.py::decode_customer_key` (mesma checagem no servidor MCP) | `find_one` | `customers` |
+| Telas de leitura | `backend/app/main/consultas.py::latest_conversation`, `memory`, `inspector`, `guardrails`; `backend/app/main/admin.py::typed_memory`, `eval_runs`; `backend/app/main/eventos.py::health` | `find_many`, `count` | `agent_conversations`, `agent_traces`, `customer_memory`, `semantic_cache`, `short_term_memory`, `long_term_memory`, `guardrail_*`, `eval_runs`, `agent_registry` |
 | Reset da demo de um cliente | `demo_reset.py::reset_customer_memory` (12) | `find_many`, `update_one`, `delete_many` | `customer_memory`, `short_term_memory`, `long_term_memory`, `semantic_cache` |
 | Seed, índices e validators | `seed.py::seed` (38), `create_search_indexes` (181; nomes `products_autoembed_v1`, `kb_autoembed_v1`, `kb_lexical_v1`, `memory_autoembed_v1`, `cache_autoembed_v1`, `short_term_autoembed_v1`, `denylist_autoembed_v1`, `long_term_autoembed_v1`), `database.py::create_schema_validators` (513), `create_standard_indexes` (610; TTL de `turn_blackboard` em 24h) | `create_search_index` (vetorial autoEmbed e lexical), `create_index`, `$jsonSchema` | todas |
 
@@ -270,7 +277,7 @@ Banco de negócio: `multi_agent_poc`; banco de configuração ("brain"): `multia
 - Handoffs permitidos / limite de saltos -> `MAX_HOPS`, `ALLOWED_REVISITS`, `MAX_VISITS_PER_AGENT`, `FALLBACK_AGENTS` em `backend/app/orchestration.py:67-72` e `backend/app/orchestration_graph/salto.py::n_agent_hop` (`_handoff_targets`).
 - Mudar uma query (busca de produto, KB, cache, memória) -> funções da seção 3; thresholds em `backend/app/config.py` (`short_term_cache_threshold`, `global_cache_threshold`) e rodar `backend/calibrate_thresholds.py` antes.
 - Guardrail (regras, denylist, diluição) -> `backend/app/guardrails.py`, `dilution.py`, frases em `seed_data.py`; aprendizado em `guardrail_learning.py`.
-- Adicionar uma rota -> `backend/app/main.py` + método em `frontend/src/api.js`.
+- Adicionar uma rota -> submódulo da área em `backend/app/main/` + método em `frontend/src/api.js`.
 - Mudar porta -> `API_PORT` e `FRONTEND_PORT` no `.env`; frontend: `frontend/package.json` (script `dev`, 5191) e `VITE_API_URL`.
 - Mudar o seed -> `backend/app/seed_data.py` e `backend/seed.py`; reset completo: `backend/scripts/reset_demo.py` (recusa o banco da demo sem `ALLOW_DEMO_DB_WRITE=1`).
 
@@ -300,6 +307,6 @@ Avaliações (não são pytest): `python eval.py` (golden dataset por rota e tra
 
 ## Observações sobre código sem uso na UI
 
-- `frontend/src/components/Inspector.jsx`, `api.inspector` e a rota `GET /api/inspector/{view}` (`main.py:357`, collections em `INSPECTOR_COLLECTIONS`, 348) existem, mas `App.jsx` não importa o `Inspector`; hoje só a API responde.
+- `frontend/src/components/Inspector.jsx`, `api.inspector` e a rota `GET /api/inspector/{view}` (`backend/app/main/consultas.py:121`, collections em `INSPECTOR_COLLECTIONS`, 348) existem, mas `App.jsx` não importa o `Inspector`; hoje só a API responde.
 - A aprovação de candidato de guardrail não tem botão: `GET /api/guardrails/candidates` remove o `_id`, que `POST /api/admin/guardrails/candidates/{id}/approve` exige.
-- `GET /api/economics` (`main.py:515`) é usado pela aba Métricas (`CostPanel.jsx::EconomicsPanel`); o custo por turno vem no `run.economics` do próprio resultado.
+- `GET /api/economics` (`backend/app/main/eventos.py:139`) é usado pela aba Métricas (`CostPanel.jsx::EconomicsPanel`); o custo por turno vem no `run.economics` do próprio resultado.

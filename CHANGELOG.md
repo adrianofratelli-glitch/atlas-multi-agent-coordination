@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Fix (UI): a 422 validation error reached the screen as "[object Object]"; `frontend/src/httpErrors.js::detailText` joins the `msg` of each item (covered by `frontend/tests/http-errors.test.mjs`). CI now runs `npm test` after the build.
+- New `backend/tests/test_main_package_imports.py`: every relative import in `app/main/`, including the lazy ones inside route handlers, must resolve. During the split, twelve lazy imports kept one dot and broke `/api/graph/topology`, `/api/tools`, `/api/compare`, `/api/demo/crash-resume` and the A2A cards with a 500 that the offline suite did not see.
+
+- Refactor: `backend/app/main.py` (842 lines) is now the package `backend/app/main/` with six submodules (`nucleo`, `conversa`, `consultas`, `eventos`, `admin`, `demo`), the largest at 237 lines. `uvicorn app.main:app` and `main.X` reads work as before; the OpenAPI document is byte-identical and the middleware order is unchanged. Assigning on the package raises and names the owner (the subscriber-limit test now patches `main.eventos`). No checkpoint type moved.
+
 - Refactor: `backend/app/orchestration_graph.py` (1,299 lines) and `backend/app/agents.py` (1,046) are now packages: `orchestration_graph/` with eight submodules (estado, nos_entrada, nos_decisao, cadeia, salto, repasse, aprovacao, execucao) and `agents/` with seven (nucleo plus one per specialist; `suporte` holds `RUNNERS`). Each is under 300 lines. Same rule as the other PoVs: each name lives in one submodule and the others read it as `module.NAME`; reading `orchestration_graph.X` still works, assigning raises and names the submodule to patch. Checkpoint types stay where the serializer allowlist binds them (`app.router`, `app.cascade`, `app.budget`, `app.models`); relative imports moved one level down.
 
 - Claude Sonnet 5.5 primary and GPT 6.2 Sol fallback through Responses, including tool calling and the existing history. Missing models switch immediately; credentials fail closed and incomplete output cannot execute tools. Model configuration has a dry-run/apply script that preserves demo data. Live provider-failure tests use isolated databases.

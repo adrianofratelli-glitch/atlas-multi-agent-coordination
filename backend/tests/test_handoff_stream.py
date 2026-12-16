@@ -105,8 +105,8 @@ def test_out_of_scope_document_is_dropped_defensively():
 
 
 def test_subscriber_limits_and_idempotent_release(monkeypatch):
-    monkeypatch.setattr(main, "MAX_HANDOFF_SUBSCRIBERS", 3)
-    monkeypatch.setattr(main, "MAX_HANDOFF_SUBSCRIBERS_PER_CUSTOMER", 2)
+    monkeypatch.setattr(main.eventos, "MAX_HANDOFF_SUBSCRIBERS", 3)
+    monkeypatch.setattr(main.eventos, "MAX_HANDOFF_SUBSCRIBERS_PER_CUSTOMER", 2)
     main._handoff_subscribers.clear()
     assert main._subscribe("ana") and main._subscribe("ana")
     assert not main._subscribe("ana")              # teto por cliente

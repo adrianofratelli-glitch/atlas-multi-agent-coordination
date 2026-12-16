@@ -17,7 +17,7 @@ PoV de atendimento ao cliente multiagente onde o **MongoDB Atlas é tanto o data
 ## Stack
 
 - **Frontend**: React + Vite (`frontend/src`), porta 5191 (estrita, sem fallback).
-- **Backend**: FastAPI (`backend/app/main.py`), porta 8031 (estrita, sem fallback), driver `pymongo` assíncrono (`AsyncMongoClient`).
+- **Backend**: FastAPI (pacote `backend/app/main/`), porta 8031 (estrita, sem fallback), driver `pymongo` assíncrono (`AsyncMongoClient`).
 - **LLM**: Anthropic via gateway (`backend/app/llm.py`, `complete` e `complete_tools`), usado para (a) classificação de intenção quando a regra determinística empata, (b) tool calling dos especialistas, (c) plano e consolidação do orquestrador, (d) síntese no caminho determinístico, (e) classificador de guardrail semântico, extrator de memória e juiz do A/B/eval (`judge.py`). Classificações rodam com `temperature=0`.
 - **Dados/coordenação**: MongoDB Atlas — dois bancos lógicos, `multi_agent_poc` (dados de negócio + estado operacional, inclusive `turn_blackboard`) e `multiagent_brain` (configuração: `agent_registry`, `routing_rules`, `guardrail_policies`, `hitl_policies`, `model_config`, `tool_registry`).
 - **Busca**: Atlas Vector Search com Automated Embedding (`voyage-4`), Atlas Search (BM25/lexical), `$rankFusion` (MongoDB 8.0+, doc oficial; cluster em 9.0.4) para híbrido server-side; `$scoreFusion` (8.3+) disponível como dado (`retrieval.fusion.method: "score"`), medido pior neste KB e fora do padrão (ADR-006).
@@ -29,7 +29,7 @@ PoV de atendimento ao cliente multiagente onde o **MongoDB Atlas é tanto o data
 
 | Arquivo | Responsabilidade |
 |---|---|
-| `backend/app/main.py` | Rotas FastAPI, auth JWT, middleware, SSE de eventos |
+| `backend/app/main/` | Rotas FastAPI (um submódulo por área), auth JWT, middleware, SSE de eventos |
 | `backend/app/orchestration_graph/` | O turno como `StateGraph`: nós, `run_turn`, `resume_turn` (aprovação humana), `continue_thread` / `resume_after_crash` |
 | `backend/app/orchestration.py` | `OrchestrationService` — limites da cadeia (`MAX_HOPS`, revisitas), fan-out, roteamento por LLM, conversa e trace |
 | `backend/app/tools.py` | Tools tipadas dos especialistas, executores com filtro de dono e os três portões de escrita |
