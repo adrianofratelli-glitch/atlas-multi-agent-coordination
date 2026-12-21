@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fix (UI): long entries in the audit trail wrap on a 360 px screen instead of widening the page.
 - Refactor: the package `__init__` files from the earlier splits resolve names through the package's own submodules (`self.__dict__`) instead of `sys.modules`, so a re-import elsewhere (as tests do) cannot mix the state of two copies. No behaviour change.
 - Fix (UI): a 422 validation error reached the screen as "[object Object]"; `frontend/src/httpErrors.js::detailText` joins the `msg` of each item (covered by `frontend/tests/http-errors.test.mjs`). CI now runs `npm test` after the build.
 - New `backend/tests/test_main_package_imports.py`: every relative import in `app/main/`, including the lazy ones inside route handlers, must resolve. During the split, twelve lazy imports kept one dot and broke `/api/graph/topology`, `/api/tools`, `/api/compare`, `/api/demo/crash-resume` and the A2A cards with a 500 that the offline suite did not see.
