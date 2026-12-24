@@ -1,6 +1,6 @@
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_serializer, field_validator
+from pydantic import BaseModel, Field, field_serializer
 
 
 class TokenRequest(BaseModel):
@@ -29,19 +29,6 @@ class CompareRequest(BaseModel):
 
 class HitlPolicyUpdate(BaseModel):
     active: bool
-
-
-class OrderStatusUpdate(BaseModel):
-    order_id: str = Field(min_length=5, max_length=64)
-    status: Literal["processando", "enviado", "entregue", "troca_solicitada", "reembolsado"]
-
-    @field_validator("order_id")
-    @classmethod
-    def validate_order_id(cls, value: str) -> str:
-        value = value.upper().strip()
-        if not value.startswith("PED-") or not value[4:].isdigit():
-            raise ValueError("order_id deve seguir o formato PED-0000")
-        return value
 
 
 def _jsonable(value: Any) -> Any:
