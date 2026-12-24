@@ -3,7 +3,7 @@
 Default `TRACE_SINK=off`: `setup_tracing()` não importa OpenTelemetry, não cria spans e a
 demo roda exatamente como antes. Com um sink ligado, `TRACE_MASK_PII` é FORÇADO a 1 — os
 spans automáticos do OpenInference capturam prompt e resposta inteiros, e aqui trafega nome,
-pedido e fatura de cliente. (Achado do FinScope; vale mesmo sem PII "conhecida" no dataset.)
+pedido e fatura de cliente. (Vale mesmo sem PII "conhecida" no dataset.)
 
 Um span por turno, por decisão de roteamento, por agente, por handoff e por tool, todos com
 `conversation_id` — é o que permite perguntar "quem travou e onde" (scripts/trace_query.py).
